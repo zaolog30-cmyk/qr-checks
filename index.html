@@ -1,105 +1,139 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script src="https://unpkg.com/html5-qrcode"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://unpkg.com/html5-qrcode"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<style>
+  body { font-family: "PT Sans", Arial, sans-serif; margin: 10px; max-width: 700px; }
+  button { padding: 10px 14px; font-size: 16px; margin: 4px 0; }
+  textarea { font-family: monospace; }
+  #log { padding: 6px; font-size: 15px; min-height: 22px; color: #1a5c1a; }
+  #counter { padding: 0 6px; font-size: 13px; color: #555; }
+  .warn { color: #b00020; }
+</style>
 </head>
-<body style="font-family:sans-serif">
-  <h3>Сканер чеков</h3>
-  <div id="reader" style="width:100%"></div>
-  <div id="log" style="padding:6px; font-size:14px; min-height:20px;"></div>
-  <div id="stat" style="padding:2px 6px; font-size:12px; color:#666;"></div>
-  <hr>
+<body>
+<h3>Сканер чеков</h3>
+<div id="reader" style="width:100%"></div>
+<div id="log"></div>
+<div id="counter"></div>
+<hr>
+<p><b>Если камера не читает код — снимите чек фотографией и дайте странице разобрать снимок:</b></p>
+<input type="file" id="photo" accept="image/*">
+<button onclick="processPhoto()">📷 Разобрать фотографию чека</button>
+<hr>
+<textarea id="qrtext" placeholder="резерв: вставьте строку чека сюда" style="width:100%"></textarea>
+<button onclick="save(document.getElementById('qrtext').value.trim())">Сохранить</button>
 
-  <p style="margin:4px 0;"><b>Если камера не читает код — снимите чек фотоаппаратом телефона и дайте странице разобрать снимок:</b></p>
-  <input type="file" accept="image/*" capture="environment" id="fileInput" style="width:100%; margin:6px 0;">
-  <button onclick="scanFromFile()">📷 Разобрать фотографию чека</button>
+<script>
+// Адрес веб-приложения Apps Script (уже вписан реальный)
+const APP_URL = 'https://script.google.com/macros/s/AKfycbzuXn86-TkJTtEW12rXuJLKbhQnzmc8noitM8zM3eeV_nuWdzcpHXA8RqLn5yBr9cXajA/exec';
 
-  <hr>
-  <textarea id="qrtext" placeholder="резерв: вставьте строку чека" style="width:100%"></textarea>
-  <button onclick="save(document.getElementById('qrtext').value)">Сохранить</button>
+const logEl = document.getElementById('log');
+const counterEl = document.getElementById('counter');
 
-  <script>
-    // Адрес веб-приложения Apps Script (приёмник данных)
-    const APP_URL = 'https://script.google.com/macros/s/AKfycbzuXn86-TkJTtEW12rXuJLKbhQnzmc8noitM8zM3eeV_nuWdzcpHXA8RqLn5yBr9cXajA/exec';
+let frames = 0;
+let lastFound = 0;
 
-    let frames = 0;
-    let errorsSinceFound = 0;
+function setLog(text, warn) {
+  logEl.innerText = text;
+  logEl.className = warn ? 'warn' : '';
+}
 
-    const config = {
-      fps: 15,
-      qrbox: { width: 350, height: 350 },
-      aspectRatio: 1.0,
-      videoConstraints: {
-        facingMode: "environment",
-        width: { ideal: 1920 },
-        height: { ideal: 1080 }
-      },
-      experimentalFeatures: {
-        useBarCodeDetectorIfSupported: true
-      }
-    };
+// Живой сканер
+const config = {
+  fps: 10,
+  qrbox: { width: 300, height: 300 },
+  aspectRatio: 1.0,
+  videoConstraints: {
+    facingMode: "environment",
+    width: { ideal: 1920 },
+    height: { ideal: 1920 }
+  },
+  experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+};
 
-    const scanner = new Html5Qrcode("reader");
-
-    function showStat() {
-      document.getElementById('stat').innerText =
-        'кадров разобрано: ' + frames +
-        (errorsSinceFound > 30 ? ' · код давно не найден — поднесите ближе' : '');
+const scanner = new Html5Qrcode("reader");
+scanner.start(
+  { facingMode: "environment" },
+  config,
+  function(qr) {
+    lastFound = Date.now();
+    save(qr);
+  },
+  function() {
+    frames++;
+    if (frames % 10 === 0) {
+      counterEl.innerText = 'кадров разобрано: ' + frames +
+        (Date.now() - lastFound > 8000 ? ' · код давно не найден — поднесите ближе или снимите фото' : '');
     }
-    setInterval(showStat, 1000);
+  }
+).catch(function(e) {
+  setLog('Сканер не запустился: ' + e, true);
+});
 
-    scanner.start(
-      { facingMode: "environment" },
-      config,
-      function(qr) {
-        save(qr);
-      },
-      function(err) {
-        frames++;
-        errorsSinceFound++;
-        if (errorsSinceFound === 60) {
-          document.getElementById('log').innerText =
-            'Код не находится уже несколько секунд. Попробуйте: ближе к чеку (5–10 см), яркий свет без бликов, либо раздел «Разобрать фотографию чека» ниже.';
-          errorsSinceFound = 0;
-        }
-      }
-    ).catch(function(e) {
-      document.getElementById('log').innerText = 'Сканер не запустился: ' + e;
-    });
-
-    // Разбор фотографии из галереи/камеры
-    function scanFromFile() {
-      const f = document.getElementById('fileInput').files;
-      if (!f || f.length === 0) {
-        document.getElementById('log').innerText = 'Сначала выберите фотографию чека.';
+// Разбор фотографии в нескольких масштабах
+function processPhoto() {
+  const file = document.getElementById('photo').files[0];
+  if (!file) { setLog('Сначала выберите снимок чека', true); return; }
+  setLog('Разбираю снимок…');
+  const img = new Image();
+  img.onload = function() {
+    const scales = [1600, 1200, 900, 600, 400];
+    let i = 0;
+    function tryNext() {
+      if (i >= scales.length) {
+        setLog('Код на снимке не найден. Снимите чек крупнее, ровно, без бликов; QR должен быть целиком в кадре', true);
+        scanner.resume && scanner.resume();
         return;
       }
-      document.getElementById('log').innerText = 'Разбираю снимок...';
-      try { scanner.pause(true); } catch(e) {}
-      scanner.scanFile(f[0], false)
-        .then(function(qr) {
-          document.getElementById('log').innerText = 'Снимок разобран, отправляю...';
-          save(qr);
-          try { scanner.resume(); } catch(e) {}
-        })
-        .catch(function(e) {
-          document.getElementById('log').innerText =
-            'На снимке код не найден. Сфотографируйте чек крупнее, при ярком ровном свете, без бликов, и попробуйте снова.';
-          try { scanner.resume(); } catch(e) {}
-        });
+      const scale = Math.min(scales[i], img.width);
+      const w = Math.round(img.width * scale / Math.max(img.width, img.height) * (img.width >= img.height ? 1 : 1)) || scale;
+      // сохраняем пропорции: подгоняем большую сторону к scale
+      const k = scale / Math.max(img.width, img.height);
+      const cw = Math.round(img.width * k), ch = Math.round(img.height * k);
+      const canvas = document.createElement('canvas');
+      canvas.width = cw; canvas.height = ch;
+      canvas.getContext('2d').drawImage(img, 0, 0, cw, ch);
+      const data = canvas.getContext('2d').getImageData(0, 0, cw, ch);
+      const code = jsQR(data.data, cw, ch, { inversionAttempts: "attemptBoth" });
+      i++;
+      if (code && code.data) {
+        setLog('Код найден на снимке — сохраняю');
+        save(code.data);
+        document.getElementById('photo').value = '';
+      } else {
+        setLog('Масштаб ' + (i) + ' из ' + scales.length + '…');
+        setTimeout(tryNext, 10);
+      }
     }
+    tryNext();
+  };
+  img.onerror = function() { setLog('Не удалось открыть снимок', true); };
+  img.src = URL.createObjectURL(file);
+}
 
-    function save(qr) {
-      if (!qr) return;
-      window.onSaved = function(res) {
-        document.getElementById('log').innerText = res.msg;
-      };
-      var s = document.createElement('script');
-      s.src = APP_URL + '?qr=' + encodeURIComponent(qr) + '&callback=onSaved';
-      document.body.appendChild(s);
+// Отправка чека с подробными сообщениями
+function save(qr) {
+  if (!qr) { setLog('Строка чека пуста', true); return; }
+  setLog('Отправляю чек…');
+  window.onSaved = function(res) {
+    setLog(res.ok ? '✓ ' + res.msg : res.msg, !res.ok);
+  };
+  const s = document.createElement('script');
+  s.src = APP_URL + '?qr=' + encodeURIComponent(qr) + '&callback=onSaved';
+  s.onerror = function() {
+    setLog('Не удалось связаться со скриптом. Проверьте: развертывание должно быть с доступом «Все, даже анонимные»', true);
+  };
+  document.body.appendChild(s);
+  setTimeout(function() {
+    if (logEl.innerText === 'Отправляю чек…') {
+      setLog('Скрипт не ответил за 15 секунд. Проверьте доступ развертывания: «Все, даже анонимные»', true);
     }
-  </script>
+  }, 15000);
+}
+</script>
 </body>
 </html>
