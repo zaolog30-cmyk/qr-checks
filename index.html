@@ -14,8 +14,9 @@
   <button onclick="save(document.getElementById('qrtext').value)">Сохранить</button>
 
   <script>
-    // Вставьте сюда ваш адрес веб-приложения (тот самый .../exec)
-    const APP_URL = 'https://script.google.com/macros/s/ВАШ_ID/exec';
+    // ВАЖНО: после нового развёртывания замените ВАШ_ID ниже на реальный
+    // из адреса веб-приложения (часть между /s/ и /exec)
+    const APP_URL = 'https://script.google.com/macros/s/AKfycbzuXn86-TkJTtEW12rXuJLKbhQnzmc8noitM8zM3eeV_nuWdzcpHXA8RqLn5yBr9cXajA/exec';
 
     const scanner = new Html5Qrcode("reader");
     scanner.start(
