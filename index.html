@@ -8,24 +8,88 @@
 <body style="font-family:sans-serif">
   <h3>Сканер чеков</h3>
   <div id="reader" style="width:100%"></div>
-  <div id="log" style="padding:6px; font-size:14px;"></div>
+  <div id="log" style="padding:6px; font-size:14px; min-height:20px;"></div>
+  <div id="stat" style="padding:2px 6px; font-size:12px; color:#666;"></div>
+  <hr>
+
+  <p style="margin:4px 0;"><b>Если камера не читает код — снимите чек фотоаппаратом телефона и дайте странице разобрать снимок:</b></p>
+  <input type="file" accept="image/*" capture="environment" id="fileInput" style="width:100%; margin:6px 0;">
+  <button onclick="scanFromFile()">📷 Разобрать фотографию чека</button>
+
   <hr>
   <textarea id="qrtext" placeholder="резерв: вставьте строку чека" style="width:100%"></textarea>
   <button onclick="save(document.getElementById('qrtext').value)">Сохранить</button>
 
   <script>
-    // ВАЖНО: после нового развёртывания замените ВАШ_ID ниже на реальный
-    // из адреса веб-приложения (часть между /s/ и /exec)
+    // Адрес веб-приложения Apps Script (приёмник данных)
     const APP_URL = 'https://script.google.com/macros/s/AKfycbzuXn86-TkJTtEW12rXuJLKbhQnzmc8noitM8zM3eeV_nuWdzcpHXA8RqLn5yBr9cXajA/exec';
 
+    let frames = 0;
+    let errorsSinceFound = 0;
+
+    const config = {
+      fps: 15,
+      qrbox: { width: 350, height: 350 },
+      aspectRatio: 1.0,
+      videoConstraints: {
+        facingMode: "environment",
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
+      experimentalFeatures: {
+        useBarCodeDetectorIfSupported: true
+      }
+    };
+
     const scanner = new Html5Qrcode("reader");
+
+    function showStat() {
+      document.getElementById('stat').innerText =
+        'кадров разобрано: ' + frames +
+        (errorsSinceFound > 30 ? ' · код давно не найден — поднесите ближе' : '');
+    }
+    setInterval(showStat, 1000);
+
     scanner.start(
       { facingMode: "environment" },
-      { fps: 10, qrbox: 250 },
-      qr => save(qr)
+      config,
+      function(qr) {
+        save(qr);
+      },
+      function(err) {
+        frames++;
+        errorsSinceFound++;
+        if (errorsSinceFound === 60) {
+          document.getElementById('log').innerText =
+            'Код не находится уже несколько секунд. Попробуйте: ближе к чеку (5–10 см), яркий свет без бликов, либо раздел «Разобрать фотографию чека» ниже.';
+          errorsSinceFound = 0;
+        }
+      }
     ).catch(function(e) {
       document.getElementById('log').innerText = 'Сканер не запустился: ' + e;
     });
+
+    // Разбор фотографии из галереи/камеры
+    function scanFromFile() {
+      const f = document.getElementById('fileInput').files;
+      if (!f || f.length === 0) {
+        document.getElementById('log').innerText = 'Сначала выберите фотографию чека.';
+        return;
+      }
+      document.getElementById('log').innerText = 'Разбираю снимок...';
+      try { scanner.pause(true); } catch(e) {}
+      scanner.scanFile(f[0], false)
+        .then(function(qr) {
+          document.getElementById('log').innerText = 'Снимок разобран, отправляю...';
+          save(qr);
+          try { scanner.resume(); } catch(e) {}
+        })
+        .catch(function(e) {
+          document.getElementById('log').innerText =
+            'На снимке код не найден. Сфотографируйте чек крупнее, при ярком ровном свете, без бликов, и попробуйте снова.';
+          try { scanner.resume(); } catch(e) {}
+        });
+    }
 
     function save(qr) {
       if (!qr) return;
